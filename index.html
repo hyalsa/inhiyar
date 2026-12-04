@@ -46,6 +46,10 @@ h2{margin:0 0 12px;font-size:22px;display:flex;align-items:center;gap:10px;flex-
 .pl.off{opacity:.45}
 .pl em{font-style:normal;font-size:12px;padding:1px 8px;border-radius:8px;background:rgba(255,255,255,.12);color:var(--mut)}
 .pl em.me{background:rgba(255,194,61,.2);color:var(--acc2)}
+.pl.talk{box-shadow:0 0 0 2px #5dff8a inset;background:rgba(93,255,138,.12)}
+.pl .mic{font-size:14px}
+#voiceBtn.on{border-color:#5dff8a;background:rgba(93,255,138,.15)}
+#topBtns button.on{background:rgba(40,160,80,.75)}
 .pl b{margin-inline-start:auto;color:var(--acc2)}
 .dot{width:16px;height:16px;border-radius:50%;flex:none;box-shadow:0 0 0 2px rgba(255,255,255,.5)}
 .note{font-size:13px;color:var(--mut);text-align:center;margin-top:6px}
@@ -126,6 +130,8 @@ h2{margin:0 0 12px;font-size:22px;display:flex;align-items:center;gap:10px;flex-
       <button id="startBtn" class="btn primary">ابدأ المباراة</button>
     </div>
     <div id="waitMsg" class="msg">بانتظار المضيف يبدأ المباراة...</div>
+    <button id="voiceBtn" class="btn hidden">🎙️ انضم للمحادثة الصوتية</button>
+    <button id="voiceLeave" class="btn ghost hidden">طلوع من المحادثة الصوتية</button>
     <button id="leaveBtn" class="btn ghost">خروج</button>
   </div>
 </div>
@@ -133,7 +139,7 @@ h2{margin:0 0 12px;font-size:22px;display:flex;align-items:center;gap:10px;flex-
 <div id="game" class="screen hidden">
   <canvas id="cv"></canvas>
   <div id="hudTop"><div id="roundInfo"></div><div id="scores"></div></div>
-  <div id="topBtns"><button id="musicBtn" title="الموسيقى">🎵</button><button id="muteBtn" title="المؤثرات">🔊</button><button id="exitBtn">✕</button></div>
+  <div id="topBtns"><button id="micBtn" class="hidden" title="المايك (M)">🎙️</button><button id="musicBtn" title="الموسيقى">🎵</button><button id="muteBtn" title="المؤثرات">🔊</button><button id="exitBtn">✕</button></div>
   <div id="feed"></div>
   <div id="banner"></div>
   <div id="spec" class="hidden"><span>بتدخل اللعب من الجولة الجاية 👀</span></div>
@@ -196,7 +202,7 @@ const roomLink=c=>location.origin+location.pathname+'#'+c;
    ========================================================= */
 function mkPlayer(id,name,isBot,diff){
   return {id,name,isBot:!!isBot,diff:diff??1,color:'#fff',score:0,kills:0,connected:!isBot,active:false,alive:false,
-    x:-9,y:-9,inDir:null,qDir:null,qDash:false,facing:'d',moveCd:0,dashCd:0,still:0,stun:0,speedT:0,slide:null,slideT:0,
+    peer:'',voice:0,x:-9,y:-9,inDir:null,qDir:null,qDash:false,facing:'d',moveCd:0,dashCd:0,still:0,stun:0,speedT:0,slide:null,slideT:0,
     lastHit:null,lastHitT:-1e9,botT:0};
 }
 function newHost(code){
@@ -452,7 +458,7 @@ function buildState(){
     it:H.items.map(i=>[i.i,i.k]),wr:H.warns.flatMap(w=>w.cells),pt:Math.max(0,H.phaseT),tm:H.t,sd:H.t>SD_START?1:0,
     msg:H.msg,set:H.settings,ev:H.events,
     pl:H.players.map(p=>({i:p.id,n:p.name,c:p.color,x:p.x,y:p.y,a:p.alive?1:0,s:p.score,k:p.kills,on:(p.connected||p.isBot)?1:0,
-      b:p.isBot?1:0,dc:Math.max(0,p.dashCd)/DASH_CD,sp:p.speedT>0?1:0,f:p.facing,st:p.stun>0?1:0,ac:p.active?1:0}))};
+      pe:p.peer||'',v:p.voice||0,b:p.isBot?1:0,dc:Math.max(0,p.dashCd)/DASH_CD,sp:p.speedT>0?1:0,f:p.facing,st:p.stun>0?1:0,ac:p.active?1:0}))};
 }
 function saveHost(){
   if(solo||!H)return;
@@ -473,10 +479,13 @@ function onHostData(c,d){
       }
       p=mkPlayer(pid,name,false); H.players.push(p); recolor(); pushEv({k:'join',a:name});
     } else { p.name=name; pushEv({k:'back',a:name}); }
+    p.peer=String(d.peer||'').slice(0,64); p.voice=[0,1,2].includes(d.v)?d.v:0;
     p.connected=true; c.pid=pid;
     const old=conns.get(pid); conns.set(pid,c);
     if(old&&old!==c){try{old.close();}catch(e){}}
     p.connected=true; saveHost();
+  } else if(d.t==='voice'){
+    const p=H.players.find(q=>q.id===c.pid); if(p) p.voice=[0,1,2].includes(d.v)?d.v:0;
   } else if(d.t==='in'){
     const p=H.players.find(q=>q.id===c.pid); if(!p)return;
     if('dir' in d) p.inDir=DIRS[d.dir]?d.dir:null;
@@ -494,7 +503,8 @@ function openPeer(code,tries){
   if(typeof Peer==='undefined'){showNet('تعذّر تحميل مكتبة الاتصال، يشتغل الوضع الفردي فقط');return;}
   showNet('جاري تجهيز الغرفة...');
   peer=new Peer(PEER_PREFIX+code.toLowerCase(),PEER_OPTS);
-  peer.on('open',()=>showNet(''));
+  peer.on('open',id=>{showNet('');const me=H.players.find(p=>p.id===sess.pid);if(me)me.peer=id;});
+  attachVoice(peer);
   peer.on('connection',c=>{c.on('data',d=>onHostData(c,d));c.on('close',()=>onHostClose(c));c.on('error',()=>onHostClose(c));});
   peer.on('error',e=>{
     if(e.type==='unavailable-id'){try{peer.destroy();}catch(_){}
@@ -529,6 +539,7 @@ function joinRoom(code){
   showNet('جاري الاتصال...');
   peer=new Peer(undefined,PEER_OPTS);
   peer.on('open',()=>connectHost(code));
+  attachVoice(peer);
   peer.on('error',e=>{
     if(e.type==='peer-unavailable'){showNet('المضيف غير متصل حالياً... نعيد المحاولة');hostConn=null;scheduleRetry(code,3000);}
     else if(['network','server-error','socket-error','socket-closed'].includes(e.type)) showNet('مشكلة في الشبكة... نعيد المحاولة');
@@ -539,7 +550,7 @@ function scheduleRetry(code,ms){clearTimeout(retryT);retryT=setTimeout(()=>conne
 function connectHost(code){
   if(hostConn&&hostConn.open)return;
   const c=peer.connect(PEER_PREFIX+code.toLowerCase(),{reliable:true}); hostConn=c;
-  c.on('open',()=>{showNet('');c.send({t:'hello',pid:sess.pid,name:sess.name});});
+  c.on('open',()=>{showNet('');c.send({t:'hello',pid:sess.pid,name:sess.name,peer:peer.id,v:myVoiceState()});});
   c.on('data',d=>{if(!d)return;if(d.t==='s')onState(d);else if(d.t==='full')showNet('الغرفة ممتلئة (8 لاعبين)');});
   c.on('close',()=>{if(hostConn===c){hostConn=null;showNet('انقطع الاتصال... نعيد المحاولة');scheduleRetry(code,2000);}});
   c.on('error',()=>{});
@@ -585,7 +596,7 @@ function audioInit(){
     const ac=new (window.AudioContext||window.webkitAudioContext)(); SND.ac=ac;
     const comp=ac.createDynamicsCompressor(); comp.threshold.value=-14; comp.ratio.value=4;
     SND.master=ac.createGain(); SND.master.gain.value=0.9; SND.master.connect(comp); comp.connect(ac.destination);
-    SND.mus=ac.createGain(); SND.mus.gain.value=sess.music===false?0:0.3; SND.mus.connect(SND.master);
+    SND.mus=ac.createGain(); SND.mus.gain.value=musicLevel(); SND.mus.connect(SND.master);
     SND.fx=ac.createGain(); SND.fx.gain.value=sess.mute?0:0.85; SND.fx.connect(SND.master);
     const len=ac.sampleRate; const buf=ac.createBuffer(1,len,ac.sampleRate); const d=buf.getChannelData(0);
     for(let i=0;i<len;i++)d[i]=Math.random()*2-1; SND.noise=buf;
@@ -706,9 +717,94 @@ function sfx(k,arg){
   }
 }
 function crunch(){const now=performance.now();if(now-SND.lastCrunch<90)return;SND.lastCrunch=now;sfx('crunch');}
-function setMusic(on){sess.music=on;saveSess();if(SND.mus)SND.mus.gain.setTargetAtTime(on?0.3:0,SND.ac.currentTime,0.05);}
+function setMusic(on){sess.music=on;saveSess();applyMusicLevel();}
 function setFx(on){sess.mute=!on;saveSess();if(SND.fx)SND.fx.gain.setTargetAtTime(on?0.85:0,SND.ac.currentTime,0.05);}
 const vib=ms=>{try{navigator.vibrate&&navigator.vibrate(ms);}catch(e){}};
+
+/* ====== المحادثة الصوتية (WebRTC مباشر بين اللاعبين) ====== */
+const VC={on:0,stream:null,silent:false,calls:new Map(),audios:new Map(),an:new Map(),lv:{},lastSync:0};
+const musicLevel=()=>sess.music===false?0:(VC.on?0.1:0.3);
+function applyMusicLevel(){if(SND.mus)SND.mus.gain.setTargetAtTime(musicLevel(),SND.ac.currentTime,0.1);}
+async function voiceJoin(){
+  if(VC.on||solo)return;
+  audioInit();
+  try{
+    VC.stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+    VC.silent=false; addAnalyser('me',VC.stream);
+  }catch(e){
+    const d=SND.ac.createMediaStreamDestination(); VC.stream=d.stream; VC.silent=true;
+    feed('🎧 ما انسمح بالمايك، بتسمع الباقين بس');
+  }
+  VC.on=1; applyMusicLevel(); sendVoice(); sfx('blip');
+}
+function voiceToggleMute(){
+  if(!VC.on){voiceJoin();return;}
+  if(VC.silent){feed('🎧 المايك غير مسموح. فعّله من إعدادات المتصفح');return;}
+  VC.on=VC.on===1?2:1; VC.stream.getAudioTracks().forEach(t=>t.enabled=VC.on===1); sendVoice(); sfx('click');
+}
+function voiceLeave(){
+  VC.on=0; for(const pe of [...VC.calls.keys()]){try{VC.calls.get(pe).close();}catch(e){}dropCall(pe);}
+  if(VC.stream)VC.stream.getTracks().forEach(t=>t.stop()); VC.stream=null; VC.an.delete('me');
+  applyMusicLevel(); sendVoice();
+}
+function myVoiceState(){return VC.on?(VC.silent?2:VC.on):0;}
+function sendVoice(){
+  const v=myVoiceState();
+  if(isHost){const me=H&&H.players.find(p=>p.id===sess.pid);if(me)me.voice=v;}
+  else if(hostConn&&hostConn.open){try{hostConn.send({t:'voice',v});}catch(e){}}
+  updVoiceUI();
+}
+function attachVoice(pr){
+  pr.on('call',c=>{
+    if(!VC.on||!VC.stream){try{c.close();}catch(e){}return;}
+    const pe=c.peer,old=VC.calls.get(pe); if(old&&old!==c){try{old.close();}catch(e){}}
+    c.answer(VC.stream); c._t=Date.now(); VC.calls.set(pe,c); wireCall(c,pe);
+  });
+}
+function wireCall(c,pe){
+  c.on('stream',st=>{
+    c._ok=true; let a=VC.audios.get(pe);
+    if(!a){a=document.createElement('audio');a.autoplay=true;a.playsInline=true;document.body.appendChild(a);VC.audios.set(pe,a);}
+    a.srcObject=st; a.play().catch(()=>{}); addAnalyser(pe,st);
+  });
+  const end=()=>{if(VC.calls.get(pe)===c)dropCall(pe);};
+  c.on('close',end); c.on('error',end);
+}
+function dropCall(pe){
+  VC.calls.delete(pe); const a=VC.audios.get(pe); if(a){a.srcObject=null;a.remove();VC.audios.delete(pe);} VC.an.delete(pe); delete VC.lv[pe];
+}
+function addAnalyser(key,st){
+  try{const src=SND.ac.createMediaStreamSource(st),an=SND.ac.createAnalyser();an.fftSize=512;src.connect(an);VC.an.set(key,{an,buf:new Uint8Array(512)});}catch(e){}
+}
+function voiceLevels(){
+  for(const [k,o] of VC.an){o.an.getByteTimeDomainData(o.buf);let s=0;for(let i=0;i<o.buf.length;i+=4){const v=(o.buf[i]-128)/128;s+=v*v;}
+    VC.lv[k]=Math.sqrt(s/(o.buf.length/4))>0.035;}
+}
+const speaking=p=>p.i===sess.pid?(VC.on===1&&VC.lv.me):(p.v===1&&!!VC.lv[p.pe]);
+function voiceSync(s){
+  const now=Date.now(); if(now-VC.lastSync<700)return; VC.lastSync=now;
+  if(!peer||!peer.id||s.solo)return;
+  const want=new Set();
+  if(VC.on) for(const p of s.pl) if(p.i!==sess.pid&&p.on&&p.v&&p.pe) want.add(p.pe);
+  for(const [pe,c] of [...VC.calls]){
+    if(!want.has(pe)||(!c._ok&&now-c._t>9000)){try{c.close();}catch(e){}dropCall(pe);}
+  }
+  for(const pe of want){
+    if(VC.calls.has(pe)||!(peer.id<pe))continue;
+    const c=peer.call(pe,VC.stream); if(!c)continue; c._t=now; VC.calls.set(pe,c); wireCall(c,pe);
+  }
+}
+function updVoiceUI(){
+  const v=myVoiceState(),vb=$('#voiceBtn'),gb=$('#micBtn');
+  vb.classList.toggle('hidden',!!solo); $('#voiceLeave').classList.toggle('hidden',!!solo||!v); gb.classList.toggle('hidden',!!solo);
+  vb.textContent=!v?'🎙️ انضم للمحادثة الصوتية':v===1?'🎙️ المايك شغال (اضغط للكتم)':'🔇 المايك مكتوم (اضغط للتشغيل)';
+  vb.classList.toggle('on',v===1);
+  gb.textContent=v===2?'🔇':'🎙️'; gb.classList.toggle('on',v===1); gb.style.opacity=v?1:0.4;
+}
+setInterval(()=>{
+  if(curScreen!=='lobby'||!view)return;
+  document.querySelectorAll('#plist .pl').forEach(el=>{const p=view.pl.find(q=>q.i===el.dataset.i);el.classList.toggle('talk',!!(p&&speaking(p)));});
+},150);
 
 /* ====== الواجهة ====== */
 let curScreen='home',lobbySig='',scoreSig='',lastCount=0,lastPh='',bannerSig='';
@@ -739,17 +835,19 @@ function handleEvents(ev){
 function onState(s){
   const prev=view; view=s;
   handleEvents(s.ev||[]);
+  if(!lastPh)updVoiceUI();
   if(s.ph==='lobby'){showScreen('lobby');renderLobby(s);}
   else{showScreen('game');updateHUD(s);}
   trackTiles(s,prev);
+  voiceSync(s);
   lastPh=s.ph;
 }
 function renderLobby(s){
   $('#roomCode').textContent=s.code; $('#linkIn').value=roomLink(s.code);
   $('#shareRow').classList.toggle('hidden',!!s.solo); $('#soloNote').classList.toggle('hidden',!s.solo);
-  const sig=JSON.stringify(s.pl.map(p=>[p.i,p.n,p.c,p.on,p.s]))+s.host;
+  const sig=JSON.stringify(s.pl.map(p=>[p.i,p.n,p.c,p.on,p.s,p.v]))+s.host;
   if(sig!==lobbySig){lobbySig=sig;
-    $('#plist').innerHTML=s.pl.map(p=>`<div class="pl ${p.on?'':'off'}"><span class="dot" style="background:${p.c}"></span><span>${esc(p.n)}</span>${p.i===s.host?'<em>المضيف</em>':''}${p.i===sess.pid?'<em class="me">أنت</em>':''}${p.on?'':'<em>غير متصل</em>'}${p.s?`<b>${p.s} 🏆</b>`:''}</div>`).join('');}
+    $('#plist').innerHTML=s.pl.map(p=>`<div class="pl ${p.on?'':'off'}" data-i="${esc(p.i)}"><span class="dot" style="background:${p.c}"></span><span>${esc(p.n)}</span>${p.v===1?'<span class="mic">🎙️</span>':p.v===2?'<span class="mic">🔇</span>':''}${p.i===s.host?'<em>المضيف</em>':''}${p.i===sess.pid?'<em class="me">أنت</em>':''}${p.on?'':'<em>غير متصل</em>'}${p.s?`<b>${p.s} 🏆</b>`:''}</div>`).join('');}
   $('#hostCtl').classList.toggle('hidden',!isHost);
   $('#waitMsg').classList.toggle('hidden',isHost);
   $('#waitMsg').textContent='بانتظار المضيف يبدأ المباراة...';
@@ -815,6 +913,7 @@ function frame(now){
   requestAnimationFrame(frame);
   const dt=Math.min(50,now-lastFrame)/1000; lastFrame=now;
   if(!view||curScreen!=='game')return;
+  voiceLevels();
   const s=view,S=STAGES[s.st],W=s.W,T=now/1000;
   ctx.setTransform(dpr,0,0,dpr,0,0);
   const bg=ctx.createRadialGradient(cw/2,ch/2,10,cw/2,ch/2,Math.max(cw,ch)*0.75);
@@ -864,6 +963,7 @@ function frame(now){
     const R=ts*0.36*sc;
     if(r.dash>0){r.dash-=dt;ctx.fillStyle=p.c;ctx.globalAlpha=0.3;ctx.beginPath();ctx.arc(cx,cy,R*1.35,0,7);ctx.fill();ctx.globalAlpha=1;}
     if(p.a){ctx.fillStyle='rgba(0,0,0,.3)';ctx.beginPath();ctx.ellipse(cx,cy+R*0.9,R*0.85,R*0.3,0,0,7);ctx.fill();}
+    if(p.a&&speaking(p)){ctx.strokeStyle='#5dff8a';ctx.lineWidth=3;ctx.globalAlpha=0.6+0.4*Math.sin(T*14);ctx.beginPath();ctx.arc(cx,cy,R*1.45,0,7);ctx.stroke();ctx.globalAlpha=1;}
     if(p.sp&&p.a){ctx.strokeStyle='#ffe066';ctx.lineWidth=2;ctx.beginPath();ctx.arc(cx,cy,R*1.25+Math.sin(T*20)*1.5,0,7);ctx.stroke();}
     ctx.save();ctx.translate(cx,cy);if(!p.a)ctx.rotate(r.dead*8);
     ctx.fillStyle=p.c;ctx.beginPath();ctx.arc(0,0,R,0,7);ctx.fill();
@@ -914,6 +1014,8 @@ function leave(){
   if(isHost){delete sess.hostOf;ls('inhiyar_h',null);}
   delete sess.lastRoom;saveSess();location.href=location.pathname;
 }
+$('#voiceBtn').onclick=()=>voiceToggleMute();$('#voiceLeave').onclick=()=>voiceLeave();$('#micBtn').onclick=()=>voiceToggleMute();
+addEventListener('keydown',e=>{if(e.code==='KeyM'&&!e.repeat&&document.activeElement.tagName!=='INPUT'&&VC.on)voiceToggleMute();});
 $('#leaveBtn').onclick=leave;$('#exitBtn').onclick=leave;
 const updMute=()=>{$('#muteBtn').textContent=sess.mute?'🔇':'🔊';$('#musicBtn').style.opacity=sess.music===false?0.35:1;};
 $('#muteBtn').onclick=()=>{audioInit();setFx(!!sess.mute);updMute();};
